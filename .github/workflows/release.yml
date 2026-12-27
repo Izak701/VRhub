@@ -40,7 +40,13 @@ jobs:
         run: |
           # без постоянного ключа каждая сборка была бы подписана по-разному и не вставала бы поверх прошлой
           if [ -z "$KS" ]; then echo "::warning::Нет секрета KEYSTORE_BASE64: проверяю сборку, но не выпускаю. Добавьте ключ в Settings → Secrets and variables → Actions"; exit 0; fi
-          echo "$KS" | base64 -d > release.keystore
+          # при копировании с телефона попадают переносы, пробелы и строки BEGIN/END — убираем
+          clean=$(printf '%s' "$KS" | sed '/-----/d' | tr -d '[:space:]"')
+          bad=$(printf '%s' "$clean" | tr -d 'A-Za-z0-9+/=' | wc -m)
+          echo "KEYSTORE_BASE64: длина ${#clean}, посторонних символов $bad"
+          if ! printf '%s' "$clean" | base64 -d > release.keystore 2>/dev/null; then echo "::error::KEYSTORE_BASE64 — не base64 или скопирован не целиком (длина ${#clean}, посторонних символов $bad)"; exit 1; fi
+          if ! keytool -list -keystore release.keystore -storepass "$KSP" >/dev/null 2>&1; then echo "::error::Хранилище не открывается: неверный KEYSTORE_PASSWORD или в KEYSTORE_BASE64 не тот файл ($(file -b release.keystore), $(stat -c%s release.keystore) байт)"; exit 1; fi
+          if ! keytool -list -keystore release.keystore -storepass "$KSP" -alias "$KA" >/dev/null 2>&1; then echo "::error::В хранилище нет ключа с именем из KEY_ALIAS"; exit 1; fi
           printf 'storeFile=release.keystore\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$KSP" "$KA" "$KP" > keystore.properties
           echo "ok=1" >> "$GITHUB_OUTPUT"
 
