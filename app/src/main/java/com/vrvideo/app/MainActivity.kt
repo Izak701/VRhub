@@ -313,7 +313,8 @@ class MainActivity : Activity() {
             v<TextView>(R.id.updateTitle).text = "Есть новая версия ${f.name}"
             v<TextView>(R.id.updateNotes).text = Update.text.ifEmpty { f.notes }
         }
-        v<View>(R.id.updateGo).isEnabled = !Update.busy
+        v<Button>(R.id.updateGo).isEnabled = !Update.busy
+        v<Button>(R.id.updateGo).text = if (Update.file == null) "Обновить" else "Установить"
         v<TextView>(R.id.version).text = "Версия ${Update.mine(this).versionName}" + if (f == null && Update.text.isNotEmpty()) " · ${Update.text}" else ""
     }
 

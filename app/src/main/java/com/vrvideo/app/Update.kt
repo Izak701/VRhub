@@ -1,18 +1,14 @@
 package com.vrvideo.app
 
-import android.app.PendingIntent
-import android.content.BroadcastReceiver
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageInstaller
 import android.net.Uri
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.provider.Settings
+import android.provider.MediaStore.Downloads
 import android.util.Log
 import org.json.JSONObject
-import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -24,6 +20,8 @@ import kotlin.concurrent.thread
  * {"code":16,"name":"2.3","url":"https://…/VR_Video.apk","sha256":"…","notes":"что нового"}
  */
 object Update {
+    private const val APK = "application/vnd.android.package-archive"
+    private const val NAME = "VR Video"
     private const val FEED = "https://github.com/Izak701/VRhub/releases/latest/download/update.json"
 
     class Found(val code: Long, val name: String, val url: String, val sha: String, val notes: String)
@@ -31,6 +29,7 @@ object Update {
     var found: Found? = null; private set
     var text = ""; private set // что происходит или почему не вышло
     var busy = false; private set
+    var file: Uri? = null; private set // скачанный установщик
     var listener: (() -> Unit)? = null
     private var checked = false
     private val main = Handler(Looper.getMainLooper())
@@ -42,11 +41,13 @@ object Update {
     /** byHand — нажали «Проверить»: тогда говорим и о том, что нового нет или нет связи. */
     fun check(c: Context, byHand: Boolean) {
         if (busy || checked && !byHand) return
+        val first = !checked
         checked = true
         busy = true
         if (byHand) { text = "Проверяю…"; listener?.invoke() }
         val app = c.applicationContext
         thread {
+            if (first) clean(app)
             val r = runCatching {
                 val j = JSONObject(open(FEED).inputStream.use { it.bufferedReader().readText() })
                 Found(j.getLong("code"), j.getString("name"), j.getString("url"), j.getString("sha256"), j.optString("notes"))
@@ -76,26 +77,30 @@ object Update {
         if (responseCode != 200) throw IOException("HTTP $responseCode")
     }
 
+    /** Скачать и показать обычное окно Android «Установить?». Второе нажатие открывает окно снова, без скачивания. */
     fun install(c: Context) {
         val f = found ?: return
         if (busy) return
-        if (!c.packageManager.canRequestPackageInstalls()) {
-            say("Разрешите установку из этого приложения, вернитесь и нажмите ещё раз", false)
-            runCatching { c.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + c.packageName))) }
-            return
-        }
-        busy = true
         val app = c.applicationContext
+        file?.let { ask(app, it); return }
+        busy = true
         thread {
-            val file = File(app.cacheDir, "update.apk")
+            var to: Uri? = null
             try {
+                // общая папка «Загрузки»: оттуда файл может прочитать установщик
+                val u = app.contentResolver.insert(Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
+                    put(Downloads.DISPLAY_NAME, "$NAME ${f.name}.apk")
+                    put(Downloads.MIME_TYPE, APK)
+                    put(Downloads.IS_PENDING, 1)
+                }) ?: throw IOException("нет доступа к памяти телефона")
+                to = u
                 val sum = MessageDigest.getInstance("SHA-256")
                 val from = open(f.url)
                 val all = from.contentLengthLong
                 var got = 0L
                 var shown = -1L
                 from.inputStream.use { i ->
-                    file.outputStream().use { o ->
+                    app.contentResolver.openOutputStream(u)!!.use { o ->
                         val b = ByteArray(1 shl 16)
                         while (true) {
                             val n = i.read(b)
@@ -109,49 +114,24 @@ object Update {
                     }
                 }
                 if (!sum.digest().joinToString("") { "%02x".format(it) }.equals(f.sha, true)) throw IOException("файл скачался с ошибкой")
-                say("Устанавливаю…", true)
-                commit(app, file)
+                app.contentResolver.update(u, ContentValues().apply { put(Downloads.IS_PENDING, 0) }, null, null)
+                main.post { file = u; ask(app, u) }
             } catch (e: Exception) {
                 Log.e("VRVideo", "update", e)
+                to?.let { runCatching { app.contentResolver.delete(it, null, null) } }
                 say("Не получилось обновить: ${e.message ?: e.javaClass.simpleName}", false)
-            } finally {
-                file.delete()
             }
         }
     }
 
-    private fun commit(c: Context, file: File) {
-        val pi = c.packageManager.packageInstaller
-        val p = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
-        p.setAppPackageName(c.packageName)
-        // Android 12+: следующие обновления ставятся без лишнего вопроса
-        if (Build.VERSION.SDK_INT >= 31) p.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
-        val id = pi.createSession(p)
-        pi.openSession(id).use { s ->
-            s.openWrite("app.apk", 0, file.length()).use { o -> file.inputStream().use { it.copyTo(o) }; s.fsync(o) }
-            val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
-            s.commit(PendingIntent.getBroadcast(c, id, Intent(c, UpdateReceiver::class.java), flags).intentSender)
-        }
+    private fun ask(c: Context, u: Uri) {
+        val i = Intent(Intent.ACTION_VIEW).setDataAndType(u, APK).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        val shown = runCatching { c.startActivity(i) }.isSuccess
+        say(if (shown) "Скачано. Подтвердите установку в окне Android" else "Откройте файл «$NAME» в папке «Загрузки»", false)
     }
 
-    fun answer(c: Context, i: Intent) {
-        when (val st = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
-            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                say("Подтвердите установку", false)
-                @Suppress("DEPRECATION")
-                val ask = i.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
-                runCatching { c.startActivity(ask.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-            }
-            PackageInstaller.STATUS_SUCCESS -> say("", false)
-            PackageInstaller.STATUS_FAILURE_ABORTED -> say("Установка отменена", false)
-            PackageInstaller.STATUS_FAILURE_CONFLICT, PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ->
-                say("Подпись новой версии другая. Удалите приложение и поставьте APK из облака вручную, один раз", false)
-            else -> say("Android не установил обновление: ${i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: st}", false)
-        }
+    /** Установщики прошлых обновлений больше не нужны. */
+    private fun clean(c: Context) = runCatching {
+        c.contentResolver.delete(Downloads.EXTERNAL_CONTENT_URI, "${Downloads.DISPLAY_NAME} LIKE ? AND ${Downloads.OWNER_PACKAGE_NAME} = ?", arrayOf("$NAME %", c.packageName))
     }
-}
-
-/** Ответ установщика Android. */
-class UpdateReceiver : BroadcastReceiver() {
-    override fun onReceive(c: Context, i: Intent) = Update.answer(c, i)
 }
