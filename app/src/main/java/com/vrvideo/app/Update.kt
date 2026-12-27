@@ -1,15 +1,25 @@
 package com.vrvideo.app
 
+import android.app.ActivityManager
+import android.app.PendingIntent
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
+import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore.Downloads
 import android.util.Log
 import org.json.JSONObject
 import java.io.IOException
+import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -49,8 +59,7 @@ object Update {
         thread {
             if (first) clean(app)
             val r = runCatching {
-                val j = JSONObject(open(FEED).inputStream.use { it.bufferedReader().readText() })
-                Found(j.getLong("code"), j.getString("name"), j.getString("url"), j.getString("sha256"), j.optString("notes"))
+                feed()
             }
             r.exceptionOrNull()?.let { Log.w("VRVideo", "update", it) }
             main.post {
@@ -65,6 +74,10 @@ object Update {
                 listener?.invoke()
             }
         }
+    }
+
+    private fun feed() = JSONObject(open(FEED).inputStream.use { it.bufferedReader().readText() }).let {
+        Found(it.getLong("code"), it.getString("name"), it.getString("url"), it.getString("sha256"), it.optString("notes"))
     }
 
     private class NoFeed : IOException()
@@ -94,26 +107,7 @@ object Update {
                     put(Downloads.IS_PENDING, 1)
                 }) ?: throw IOException("нет доступа к памяти телефона")
                 to = u
-                val sum = MessageDigest.getInstance("SHA-256")
-                val from = open(f.url)
-                val all = from.contentLengthLong
-                var got = 0L
-                var shown = -1L
-                from.inputStream.use { i ->
-                    app.contentResolver.openOutputStream(u)!!.use { o ->
-                        val b = ByteArray(1 shl 16)
-                        while (true) {
-                            val n = i.read(b)
-                            if (n < 0) break
-                            o.write(b, 0, n)
-                            sum.update(b, 0, n)
-                            got += n
-                            val p = if (all > 0) got * 100 / all else 0
-                            if (p != shown) { shown = p; say("Скачиваю · $p%", true) }
-                        }
-                    }
-                }
-                if (!sum.digest().joinToString("") { "%02x".format(it) }.equals(f.sha, true)) throw IOException("файл скачался с ошибкой")
+                app.contentResolver.openOutputStream(u)!!.use { o -> download(f, o) { say("Скачиваю · $it%", true) } }
                 app.contentResolver.update(u, ContentValues().apply { put(Downloads.IS_PENDING, 0) }, null, null)
                 main.post { file = u; ask(app, u) }
             } catch (e: Exception) {
@@ -121,6 +115,67 @@ object Update {
                 to?.let { runCatching { app.contentResolver.delete(it, null, null) } }
                 say("Не получилось обновить: ${e.message ?: e.javaClass.simpleName}", false)
             }
+        }
+    }
+
+    /** Скачать APK и сверить контрольную сумму. */
+    private fun download(f: Found, o: OutputStream, percent: (Long) -> Unit) {
+        val sum = MessageDigest.getInstance("SHA-256")
+        val from = open(f.url)
+        val all = from.contentLengthLong
+        var got = 0L
+        var shown = -1L
+        from.inputStream.use { i ->
+            val b = ByteArray(1 shl 16)
+            while (true) {
+                val n = i.read(b)
+                if (n < 0) break
+                o.write(b, 0, n)
+                sum.update(b, 0, n)
+                got += n
+                val p = if (all > 0) got * 100 / all else 0
+                if (p != shown) { shown = p; percent(p) }
+            }
+        }
+        if (!sum.digest().joinToString("") { "%02x".format(it) }.equals(f.sha, true)) throw IOException("файл скачался с ошибкой")
+    }
+
+    // ---------- в фоне, без окон ----------
+
+    /** Проверять два раза в сутки по Wi‑Fi. Ставить без вопроса Android умеет с версии 12. */
+    fun schedule(c: Context) {
+        val jobs = c.getSystemService(JobScheduler::class.java)
+        if (Build.VERSION.SDK_INT < 31 || jobs.getPendingJob(1) != null) return
+        jobs.schedule(JobInfo.Builder(1, ComponentName(c, UpdateJob::class.java)).setPeriodic(12 * 3600_000L)
+            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED).setPersisted(true).build())
+    }
+
+    /** Установка закрывает приложение, поэтому не во время просмотра и не во время конвертации. */
+    private fun inUse() = ActivityManager.RunningAppProcessInfo().let { ActivityManager.getMyMemoryState(it); it.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE } || Status.running
+
+    fun quiet(c: Context) {
+        if (Build.VERSION.SDK_INT < 31 || busy || inUse() || !c.packageManager.canRequestPackageInstalls()) return
+        val f = feed()
+        val prefs = c.getSharedPreferences("update", Context.MODE_PRIVATE)
+        // прошивка могла отказать: ту же версию второй раз не качаем, её предложит карточка на главном экране
+        if (f.code <= mine(c).longVersionCode || prefs.getLong("tried", 0) == f.code) return
+        val pi = c.packageManager.packageInstaller
+        pi.mySessions.forEach { runCatching { pi.abandonSession(it.sessionId) } }
+        val id = pi.createSession(PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+            setAppPackageName(c.packageName)
+            setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+        })
+        try {
+            pi.openSession(id).use { s ->
+                s.openWrite("app.apk", 0, -1).use { o -> download(f, o) {}; s.fsync(o) }
+                if (inUse()) throw IOException("приложение открыли, пока качалось")
+                prefs.edit().putLong("tried", f.code).commit()
+                // ответ никто не слушает: если Android всё-таки хочет спросить, в фоне молчим
+                s.commit(PendingIntent.getBroadcast(c, id, Intent("quiet").setPackage(c.packageName), PendingIntent.FLAG_MUTABLE).intentSender)
+            }
+        } catch (e: Exception) {
+            runCatching { pi.abandonSession(id) }
+            throw e
         }
     }
 
@@ -134,4 +189,15 @@ object Update {
     private fun clean(c: Context) = runCatching {
         c.contentResolver.delete(Downloads.EXTERNAL_CONTENT_URI, "${Downloads.DISPLAY_NAME} LIKE ? AND ${Downloads.OWNER_PACKAGE_NAME} = ?", arrayOf("$NAME %", c.packageName))
     }
+}
+
+class UpdateJob : JobService() {
+    override fun onStartJob(p: JobParameters): Boolean {
+        thread {
+            runCatching { Update.quiet(applicationContext) }.exceptionOrNull()?.let { Log.w("VRVideo", "update", it) }
+            jobFinished(p, false)
+        }
+        return true
+    }
+    override fun onStopJob(p: JobParameters) = false
 }

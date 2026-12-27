@@ -58,6 +58,7 @@ class MainActivity : Activity() {
         setContentView(R.layout.main)
         dress(findViewById<View>(android.R.id.content))
         preview = Preview(applicationContext)
+        Update.schedule(this)
         ai = prefs.getBoolean("ai", true)
         full = prefs.getBoolean("full", false)
         enhance = prefs.getBoolean("enhance", false)
