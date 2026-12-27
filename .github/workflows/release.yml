@@ -1,0 +1,65 @@
+name: Сборка и выпуск
+
+# Каждое изменение в main собирается. Если версия в app/build.gradle.kts новая, выходит выпуск,
+# и приложение на телефоне само его увидит.
+#
+# Секреты (Settings → Secrets and variables → Actions):
+#   KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD — те же, что в tvhub.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: "21" }
+
+      - uses: gradle/actions/setup-gradle@v5
+        with: { gradle-version: "9.6.1" }
+
+      - name: Ключ подписи
+        id: sign
+        env:
+          KS: ${{ secrets.KEYSTORE_BASE64 }}
+          KSP: ${{ secrets.KEYSTORE_PASSWORD }}
+          KA: ${{ secrets.KEY_ALIAS }}
+          KP: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          # без постоянного ключа каждая сборка была бы подписана по-разному и не вставала бы поверх прошлой
+          if [ -z "$KS" ]; then echo "::warning::Нет секрета KEYSTORE_BASE64: проверяю сборку, но не выпускаю. Добавьте ключ в Settings → Secrets and variables → Actions"; exit 0; fi
+          echo "$KS" | base64 -d > release.keystore
+          printf 'storeFile=release.keystore\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$KSP" "$KA" "$KP" > keystore.properties
+          echo "ok=1" >> "$GITHUB_OUTPUT"
+
+      - name: Сборка
+        run: gradle :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Выпуск
+        if: steps.sign.outputs.ok
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          code=$(grep -oP 'versionCode = \K[0-9]+' app/build.gradle.kts)
+          name=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          tag="v$name"
+          if gh release view "$tag" >/dev/null 2>&1; then echo "::notice::Версия $name уже выпущена"; exit 0; fi
+          cp app/build/outputs/apk/release/app-release.apk VR_Video.apk
+          jq -n --argjson code "$code" --arg name "$name" \
+            --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/VR_Video.apk" \
+            --arg sha256 "$(sha256sum VR_Video.apk | cut -d' ' -f1)" --arg notes "$(cat release-notes.txt)" \
+            '{code: $code, name: $name, url: $url, sha256: $sha256, notes: $notes}' > update.json
+          cat update.json
+          gh release create "$tag" VR_Video.apk update.json --target "$GITHUB_SHA" --title "VR Видео $name" --notes-file release-notes.txt --latest
