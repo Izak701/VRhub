@@ -7,14 +7,14 @@ top() { adb shell dumpsys activity activities | grep -m1 -E "topResumedActivity"
 alive() { ok $(adb shell pidof $PKG >/dev/null && echo 1 || echo 0) "$1: приложение живо ($(top))"; }
 ff() { ffmpeg -loglevel error -y "$@"; }
 ff -f lavfi -i testsrc2=s=640x360:r=24:d=12 -f lavfi -i sine=d=12 -c:v libx264 -pix_fmt yuv420p -c:a aac /tmp/plain.mp4
-ff -f lavfi -i testsrc2=s=640x360:r=24:d=12 -f lavfi -i sine=d=12 -filter_complex "[0]scale=320:360,split[a][b];[b]crop=316:360:4:0,pad=320:360[c];[a][c]hstack" -map 1 -c:v libx264 -pix_fmt yuv420p -c:a aac /tmp/film_3D_HSBS.mp4 2>/dev/null || \
-ff -f lavfi -i testsrc2=s=640x360:r=24:d=12 -f lavfi -i sine=d=12 -filter_complex "[0]scale=320:360,split[a][b];[a][b]hstack[v]" -map "[v]" -map 1 -c:v libx264 -pix_fmt yuv420p -c:a aac /tmp/film_3D_HSBS.mp4
+ff -f lavfi -i testsrc2=s=640x360:r=24:d=12 -f lavfi -i sine=d=12 -filter_complex "[0]scale=320:360,setsar=1,split[a][b];[a][b]hstack[v]" -map "[v]" -map 1 -c:v libx264 -pix_fmt yuv420p -c:a aac /tmp/film_3D_HSBS.mp4
+ff -f lavfi -i testsrc2=s=640x360:r=24:d=240 -c:v libx264 -preset ultrafast -pix_fmt yuv420p /tmp/long.mp4
 ff -f lavfi -i testsrc2=s=640x360:r=24:d=12 -f lavfi -i sine=d=12 -c:v libx264 -pix_fmt yuv420p -c:a libmp3lame /tmp/mp3sound.mkv
 head -c 300000 /dev/urandom > /tmp/broken.mp4
 adb root >/dev/null; sleep 3; adb wait-for-device
 adb install -r -g app/build/outputs/apk/debug/app-debug.apk || { ok 0 "установка"; exit 0; }
 adb shell settings put secure immersive_mode_confirmations confirmed
-adb shell mkdir -p /sdcard/Movies; for f in broken.mp4 mp3sound.mkv film_3D_HSBS.mp4 plain.mp4; do adb push /tmp/$f /sdcard/Movies/ >/dev/null; done
+adb shell mkdir -p /sdcard/Movies; for f in broken.mp4 mp3sound.mkv film_3D_HSBS.mp4 long.mp4 plain.mp4; do adb push /tmp/$f /sdcard/Movies/ >/dev/null; done
 adb shell content call --uri content://media --method scan_volume --arg external_primary >/dev/null; sleep 5
 adb shell content query --uri content://media/external/video/media --projection _id:_display_name | tee $OUT/media.txt
 id() { grep "$1" $OUT/media.txt | grep -oE "_id=[0-9]+" | head -1 | cut -d= -f2; }
@@ -32,6 +32,7 @@ play $A "--es layout MONO --es proj FLAT --ez live true --ez glasses true --ez a
 adb shell am force-stop $PKG
 play $A "--es layout MONO --es proj FLAT --ez live true --ez glasses true --ez ai true" 06_live_net; sleep 15; shot 06b_live_net; alive "3D на лету с нейросетью"
 key DPAD_CENTER; shot 07_menu 1; for i in 1 2 3 4 5 6 7 8 9 10; do key DPAD_RIGHT DPAD_DOWN; done; shot 08_menu_after 1; alive "все строки меню"
+adb shell am force-stop $PKG; play $(id long.mp4) "--es layout MONO --es proj FLAT --ez live true --ez glasses true --ez ai true" 09_long
 key KEYCODE_SLEEP; sleep 6; key KEYCODE_WAKEUP; adb shell wm dismiss-keyguard; shot 09_after_sleep 5; sleep 2; shot 09b_after_sleep; alive "после сна"
 ok $(cmp -s $OUT/09_after_sleep.png $OUT/09b_after_sleep.png && echo 0 || echo 1) "после сна картинка идёт"
 adb shell am force-stop $PKG
