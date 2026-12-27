@@ -4,7 +4,7 @@ package com.vrvideo.app
  * 3D прямо во время просмотра. Нейросеть считает глубину без остановки, но видео её не ждёт:
  * берётся последняя готовая глубина, а по цвету она подгоняется к текущему кадру.
  */
-class Live(private val r: Renderer, private val net: DepthNet?) {
+class Live(private val r: Renderer, private var net: DepthNet?) {
     private val n = DepthNet.SIZE
     private val post = DepthPost(n * n)
     private val cuts = SceneCut()
@@ -69,9 +69,15 @@ class Live(private val r: Renderer, private val net: DepthNet?) {
         val j = k.job
         if (j == null) {
             val px = read.get(false) ?: return
-            k.job = net!!.submit(px, post, cuts.isCut(luma(px, n)))
+            k.job = net?.submit(px, post, cuts.isCut(luma(px, n)))
         } else if (j.isDone) {
-            r.upload(k.tex, j.get())
+            val depth = try { j.get() } catch (e: java.util.concurrent.ExecutionException) {
+                // нейросеть сломалась посреди фильма — смотрим дальше с простой глубиной, а не вылетаем
+                android.util.Log.e("VRVideo", "live", e)
+                net = null; busy = null; fresh = true
+                return
+            }
+            r.upload(k.tex, depth)
             k.job = null
             spare = ready
             ready = k

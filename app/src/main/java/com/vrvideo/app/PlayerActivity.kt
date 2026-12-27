@@ -160,7 +160,9 @@ class PlayerActivity : Activity(), SensorEventListener, Choreographer.FrameCallb
             prefs.edit().putInt("strengthSeen", asked).apply()
         }
         subs = intent.getStringExtra("subs")?.let { f -> runCatching { Subs.parse(java.io.File(f).readBytes()) }.getOrNull() }
-        if (live && intent.getBooleanExtra("ai", true)) net = DepthNet(this)
+        // нейросеть загружается в фоне: в первый раз она распаковывается около секунды, а при нехватке места не загрузится вовсе
+        val wantLive = live
+        if (live && intent.getBooleanExtra("ai", true)) live = false
         orient()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(R.layout.player)
@@ -231,6 +233,7 @@ class PlayerActivity : Activity(), SensorEventListener, Choreographer.FrameCallb
         registerReceiver(unplugged, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
         gyro = pano && has && prefs.getBoolean("gyro", true)
         eyeBars()
+        if (wantLive && !live) setLive(true)
         hideBar() // просмотр начинается с чистого экрана
     }
 
@@ -287,12 +290,13 @@ class PlayerActivity : Activity(), SensorEventListener, Choreographer.FrameCallb
         if (loading) return
         loading = true
         kotlin.concurrent.thread { // нейросеть загружается не мгновенно, видео тем временем идёт
-            val n = runCatching { DepthNet(this) }.getOrNull()
+            val n = runCatching { DepthNet(this) }.onFailure { Log.e("VRVideo", "net", it) }.getOrNull()
             runOnUiThread {
                 loading = false
                 if (isDestroyed) { n?.close(); return@runOnUiThread }
                 net = n
                 live = true
+                if (n == null) toast("Нейросеть не загрузилась, 3D будет проще. Проверьте свободное место")
                 eyeBars()
             }
         }
