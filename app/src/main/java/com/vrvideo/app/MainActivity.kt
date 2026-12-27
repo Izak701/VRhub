@@ -64,6 +64,7 @@ class MainActivity : Activity() {
         v<SeekBar>(R.id.strength).progress = prefs.getInt("strength", 50)
 
         v<View>(R.id.pick).setOnClickListener { pick() }
+        v<View>(R.id.library).setOnClickListener { preview.sleep(); startActivity(Intent(this, LibraryActivity::class.java)) }
         click(R.id.toVr) { toVr = true }
         click(R.id.to2d) { if (toVr || straight()) { toVr = false; sourceType() } }
         click(R.id.straighten) {

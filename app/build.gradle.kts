@@ -15,8 +15,8 @@ android {
         applicationId = "com.vrvideo.app"
         minSdk = 29
         targetSdk = 34
-        versionCode = 16
-        versionName = "2.3"
+        versionCode = 17
+        versionName = "2.4"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
     lint {

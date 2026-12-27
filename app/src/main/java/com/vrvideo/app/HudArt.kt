@@ -1,8 +1,11 @@
 package com.vrvideo.app
 
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Typeface
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -17,6 +20,14 @@ class HudState(
     val message: String = "",
     val menu: List<Pair<String, String>>? = null, val row: Int = 0
 )
+
+/** Библиотека в очках: cells — видимые видео, row — выбранное среди них, at — его номер из count. */
+class LibraryState(
+    val time: String, val battery: Int, val title: String, val more: Boolean,
+    val cells: List<Cell>, val row: Int, val at: Int, val count: Int, val message: String
+) {
+    class Cell(val name: String, val note: String, val image: Bitmap?)
+}
 
 /** Весь рисунок интерфейса «внутри шлема»: рамки, шкалы, приборы. Размеры — в точках, u — одна единица (dp). */
 object HudArt {
@@ -321,7 +332,55 @@ object HudArt {
         }
     }
 
-    private fun clock(ms: Int): String {
+    const val COLS = 3
+    const val CELLS = 6
+
+    /** С какого видео начинать, чтобы выбранное попало в два видимых ряда. */
+    fun firstShown(at: Int, count: Int): Int {
+        val rows = (count + COLS - 1) / COLS
+        return (at / COLS).coerceAtMost(maxOf(0, rows - CELLS / COLS)) * COLS
+    }
+
+    fun library(c: Canvas, w: Float, h: Float, s: LibraryState) {
+        val u = minOf(w / 420f, h / 230f)
+        c.drawRect(0f, 0f, w, h, fill(BG))
+        val x = w / 2
+        val top = h / 2 - 92 * u
+        val cw = 98 * u
+        val ch = 55 * u
+        val gap = 9 * u
+        val left = x - (cw * COLS + gap * (COLS - 1)) / 2
+        val right = 2 * x - left
+        c.text(s.time, left, top + 8 * u, 12 * u, TEXT, heavy = true)
+        c.text("${s.battery}%", right, top + 8 * u, 12 * u, if (s.battery <= 20) RED else SOFT, Paint.Align.RIGHT)
+        c.text(fit(s.title, 13 * u, 150 * u), x, top + 8 * u, 13 * u, TEXT, Paint.Align.CENTER, true, 0.1f)
+        if (s.more) {
+            c.text("‹ L1", x - 84 * u, top + 8 * u, 10 * u, SOFT, Paint.Align.RIGHT)
+            c.text("R1 ›", x + 84 * u, top + 8 * u, 10 * u, SOFT)
+        }
+        c.drawLine(left, top + 15 * u, right, top + 15 * u, line(LINE, u))
+        s.cells.forEachIndexed { i, a ->
+            val l = left + (i % COLS) * (cw + gap)
+            val t = top + 23 * u + (i / COLS) * (ch + 27 * u)
+            c.drawRect(l, t, l + cw, t + ch, fill(PANEL))
+            a.image?.let { m ->
+                // картинка вписана целиком: по ней видно, обычное это видео или пара кадров
+                val k = minOf(cw / m.width, ch / m.height)
+                val iw = m.width * k / 2
+                val ih = m.height * k / 2
+                c.drawBitmap(m, null as Rect?, RectF(l + cw / 2 - iw, t + ch / 2 - ih, l + cw / 2 + iw, t + ch / 2 + ih), fill(TEXT))
+            }
+            val on = i == s.row
+            c.drawRect(l, t, l + cw, t + ch, line(if (on) RED else LINE, if (on) 2.5f * u else u))
+            c.text(fit(a.name, 8.5f * u, cw), l, t + ch + 10 * u, 8.5f * u, if (on) TEXT else SOFT)
+            c.text(fit(a.note, 7.5f * u, cw), l, t + ch + 19 * u, 7.5f * u, if (on) RED else SOFT)
+        }
+        if (s.count > 0) c.text("${s.at + 1} / ${s.count}", right, h / 2 + 100 * u, 9 * u, SOFT, Paint.Align.RIGHT)
+        c.text("A — смотреть    B — выйти", left, h / 2 + 100 * u, 9 * u, SOFT)
+        if (s.message.isNotEmpty()) message(c, x, h / 2, u, fit(s.message, 17 * u, 280 * u))
+    }
+
+    fun clock(ms: Int): String {
         val s = ms / 1000
         return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s % 3600 / 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
     }

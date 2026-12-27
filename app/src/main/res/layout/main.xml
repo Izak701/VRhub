@@ -15,6 +15,7 @@
     <TextView style="@style/Section" android:text="01  ВИДЕО" />
     <TextView android:id="@+id/fileInfo" style="@style/Hint" android:textSize="14sp" />
     <Button android:id="@+id/pick" style="@style/Btn" android:text="Выбрать видео" />
+    <Button android:id="@+id/library" style="@style/Btn" android:text="Выбрать в VR-очках" />
 
     <LinearLayout android:id="@+id/jobBox" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:layout_marginTop="14dp" android:tag="panel" android:orientation="vertical"

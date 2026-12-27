@@ -41,16 +41,23 @@ import javax.microedition.khronos.opengles.GL10
 import kotlin.math.abs
 import kotlin.math.hypot
 
+/** Весь экран без системных полос. */
+fun Activity.immersive() {
+    @Suppress("DEPRECATION")
+    window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+        View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+}
+
 /** Просмотр VR-видео на экране телефона: вид поворачивают пальцем, джойстиком или самим телефоном. */
 class PlayerActivity : Activity(), SensorEventListener, Choreographer.FrameCallback {
     companion object {
         /** subs — файл с субтитрами или null; p.toVr — обычное видео, 3D делается на лету. */
-        fun open(c: Activity, uri: Uri, i: VideoInfo, p: Preview.Params, subs: String?, round: Boolean = p.layout == Layout.MONO && p.proj != Proj.FLAT) = c.startActivity(
+        fun open(c: Activity, uri: Uri, i: VideoInfo, p: Preview.Params, subs: String?, round: Boolean = p.layout == Layout.MONO && p.proj != Proj.FLAT, vr: Boolean = false) = c.startActivity(
             Intent(c, PlayerActivity::class.java).setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 .putExtra("w", i.w).putExtra("h", i.h).putExtra("half", p.srcHalf)
                 .putExtra("layout", (if (p.toVr) Layout.MONO else p.layout).name).putExtra("proj", (if (p.toVr && !round) Proj.FLAT else p.proj).name)
                 .putExtra("fov", p.look.fov.toInt()).putExtra("lens", if (p.toVr && !round) 0f else p.look.lens)
-                .putExtra("live", p.toVr).putExtra("glasses", p.toVr).putExtra("ai", p.ai).putExtra("strength", p.strength)
+                .putExtra("live", p.toVr).putExtra("glasses", p.toVr || vr).putExtra("vr", vr).putExtra("ai", p.ai).putExtra("strength", p.strength)
                 .putExtra("name", i.name).putExtra("subs", subs)
         )
         /** Готовое видео: 3D открывается двумя кадрами, как для очков, остальное — обычным кадром. */
@@ -71,6 +78,7 @@ class PlayerActivity : Activity(), SensorEventListener, Choreographer.FrameCallb
     private fun lens(p: Proj) = if (p == views[0]) lens else 0f
     private val prefs by lazy { getSharedPreferences("ui", MODE_PRIVATE) }
     private var profile = 1
+    private val vr by lazy { intent.getBooleanExtra("vr", false) } // открыли из библиотеки в очках, туда и возвращаемся
     private val head by lazy { Head(proj.span != 360) }
     private val pano get() = proj != Proj.FLAT
     @Volatile private var live = false // 3D на лету
@@ -318,9 +326,7 @@ class PlayerActivity : Activity(), SensorEventListener, Choreographer.FrameCallb
 
     override fun onResume() {
         super.onResume()
-        @Suppress("DEPRECATION")
-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        immersive()
         gl.onResume()
         shown = true
         session.isActive = true
@@ -388,7 +394,7 @@ class PlayerActivity : Activity(), SensorEventListener, Choreographer.FrameCallb
                 if (playing && shown) it.start()
                 label()
             }
-            m.setOnCompletionListener { playing = false; label(); wake("КОНЕЦ") }
+            m.setOnCompletionListener { playing = false; label(); if (vr) finish() else wake("КОНЕЦ") }
             m.setOnErrorListener { _, what, extra -> failed("$what/$extra"); true }
             m.prepareAsync()
         } catch (e: Exception) {
@@ -637,6 +643,8 @@ class PlayerActivity : Activity(), SensorEventListener, Choreographer.FrameCallb
         )
     }
 
+    private val sounds by lazy { getSystemService(AudioManager::class.java) }
+
     /** act — строка-действие: срабатывает от A. В остальных A закрывает меню, а значение меняют влево и вправо. */
     private class Row(val name: String, val value: String, val act: Boolean = false, val change: (Int) -> Unit)
 
@@ -655,7 +663,11 @@ class PlayerActivity : Activity(), SensorEventListener, Choreographer.FrameCallb
             if (subs != null) Row("Субтитры", if (subsOn) "вкл" else "выкл", true) { subsOn = !subsOn; findViewById<View>(R.id.subsBtn).isSelected = subsOn; wake() } else null,
             if (pano) Row("Смотреть прямо", "", true) { closeMenu(); head.center() } else null,
             Row("Для очков", if (eyes) "вкл" else "выкл", true) { setGlasses(!glasses) },
-            Row("Закрыть видео", "", true) { finish() }
+            Row("Громкость", "${sounds.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / sounds.getStreamMaxVolume(AudioManager.STREAM_MUSIC)}%") {
+                sounds.adjustStreamVolume(AudioManager.STREAM_MUSIC, if (it > 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER, 0); wake()
+            },
+            if (eyes || vr) Row("Другое видео", "", true) { if (!vr) startActivity(Intent(this, LibraryActivity::class.java)); finish() } else null,
+            if (!vr) Row("Закрыть видео", "", true) { finish() } else null
         )
     }
 
@@ -797,7 +809,7 @@ class PlayerActivity : Activity(), SensorEventListener, Choreographer.FrameCallb
         }
 
         private fun show(h: HudState, b: Glasses.Box, shift: Int, fbo: Int) =
-            (panel ?: HudLayer(assets).also { panel = it }).draw(h, b, shift, fbo)
+            (panel ?: HudLayer(assets).also { panel = it }).draw(h, b, shift, fbo, 60) { c, w, h1 -> HudArt.glasses(c, w, h1, h) }
 
         private fun say(text: String, boxes: List<Glasses.Box>, fbo: Int) {
             if (text.isEmpty()) return

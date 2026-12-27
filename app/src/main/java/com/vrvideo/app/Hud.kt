@@ -152,21 +152,21 @@ class HudLayer(assets: AssetManager) {
     private val program = Program(assets, "caption.frag")
     private var page: Bitmap? = null
     private var tex: Tex? = null
-    private var last: HudState? = null
+    private var last: Any? = null
     private var at = 0L
 
-    /** shift — насколько сдвинуть приборы к носу: так они висят ближе видео. */
-    fun draw(s: HudState, b: Glasses.Box, shift: Int, fbo: Int) {
+    /** Перерисовка — когда пришёл новый s, но не чаще every мс; shift — насколько сдвинуть приборы к носу: так они висят ближе видео. */
+    fun draw(s: Any, b: Glasses.Box, shift: Int, fbo: Int, every: Int, paint: (Canvas, Float, Float) -> Unit) {
         val k = minOf(1f, 1100f / b.w)
         val w = maxOf(2, (b.w * k).toInt())
         val h = maxOf(2, (b.h * k).toInt())
         val now = SystemClock.uptimeMillis()
         val fresh = page?.let { it.width != w || it.height != h } ?: true
-        if (fresh || s !== last && now - at >= 60) {
+        if (fresh || s !== last && now - at >= every) {
             if (fresh) { page?.recycle(); page = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888) }
             val p = page!!
             p.eraseColor(Color.TRANSPARENT)
-            HudArt.glasses(Canvas(p), w.toFloat(), h.toFloat(), s)
+            paint(Canvas(p), w.toFloat(), h.toFloat())
             val t = tex ?: newTex(0, 0)
             glBindTexture(GL_TEXTURE_2D, t.id)
             GLUtils.texImage2D(GL_TEXTURE_2D, 0, p, 0)
