@@ -66,6 +66,20 @@ wait_done net 160; ok $(good "640|360") "нейросеть, пауза, зак�
 job $(id broken) broken '"toVr":true'; wait_done broken 8; ok $(adb logcat -d -b crash | grep -q "Process: $PKG" && echo 0 || echo 1) "битый файл не роняет конвертацию"
 adb shell "run-as $PKG rm -rf files/job"
 
+echo "== видео из Kino"
+adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity -a android.intent.action.VIEW -d content://media/external/video/media/$A -t video/mp4 --ez watch true >/dev/null; shot 25_from_kino 14
+ok $([ "$(top)" = "$PKG/.PlayerActivity" ] && echo 1 || echo 0) "«Смотреть в VR» открыло просмотр ($(top))"
+(cd /tmp && python3 -m http.server 8123 >/dev/null 2>&1 &) ; sleep 2; adb shell am force-stop $PKG
+adb shell am start -W -n $PKG/.MainActivity -a android.intent.action.VIEW -d http://10.0.2.2:8123/plain.mp4 -t video/mp4 --ez watch true --es name "Из сети" --es ua Kino >/dev/null; shot 26_from_net 20
+ok $([ "$(top)" = "$PKG/.PlayerActivity" ] && echo 1 || echo 0) "видео по ссылке открыло просмотр ($(top))"
+
+echo "== перегрев и зарядка"
+pct() { adb shell run-as $PKG cat files/job/job.json | grep -oE '"percent":[0-9]+' | cut -d: -f2; }
+job $(id long.mp4) heat '"toVr":true'; sleep 8; adb shell cmd thermalservice override-status 3; sleep 6; P1=$(pct); sleep 10; P2=$(pct); shot 27_hot
+ok $([ -n "$P1" ] && [ "$P1" = "$P2" ] && echo 1 || echo 0) "перегрев: конвертация ждёт ($P1 → $P2)"
+adb shell cmd thermalservice override-status 0; sleep 12; P3=$(pct); ok $([ "${P3:-100}" -gt "${P2:-0}" ] && echo 1 || echo 0) "остыл: продолжает ($P2 → ${P3:-готово})"
+adb shell cmd thermalservice reset; adb shell am force-stop $PKG; adb shell "run-as $PKG rm -rf files/job"
+
 echo "== случайные нажатия"; adb shell am force-stop $PKG
 adb shell monkey -p $PKG --pct-syskeys 0 --pct-appswitch 5 --throttle 150 -s 11 -v 2500 > $OUT/monkey.txt 2>&1; shot 30_monkey 2
 ok $(grep -qE "CRASH|NOT RESPONDING" $OUT/monkey.txt && echo 0 || echo 1) "2500 случайных нажатий"

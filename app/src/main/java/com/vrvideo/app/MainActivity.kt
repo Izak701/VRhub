@@ -105,6 +105,11 @@ class MainActivity : Activity() {
         v<View>(R.id.cutNone).setOnClickListener { cutFrom = 0; cutTo = 0; refresh() }
         v<View>(R.id.addQueue).setOnClickListener { enqueue() }
         v<View>(R.id.runQueue).setOnClickListener { if (Job.load(this, false) == null && Job.next(this) != null) launch(false) }
+        v<View>(R.id.chargeOnly).setOnClickListener {
+            Care.setChargeOnly(this, !Care.chargeOnly(this))
+            if (Care.chargeOnly(this)) toast("Запустите очередь и поставьте телефон на зарядку: начну, когда она пойдёт")
+            refresh()
+        }
         v<View>(R.id.clearQueue).setOnClickListener { Job.queue(this).forEach { it.remove(this, true) }; refresh() }
         v<View>(R.id.updateCheck).setOnClickListener { Update.check(this, true) }
         v<View>(R.id.updateGo).setOnClickListener {
@@ -126,9 +131,10 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
         }
-        (b?.getString("uri") ?: prefs.getString("uri", null))?.let { u ->
+        if (b == null && intent.action == Intent.ACTION_VIEW && intent.data != null) sent(intent)
+        else (b?.getString("uri") ?: prefs.getString("uri", null))?.let { u ->
             // после поворота экрана или возврата открываем то же видео, если доступ сохранился
-            if (contentResolver.persistedUriPermissions.any { it.uri.toString() == u }) open(Uri.parse(u))
+            if (Source.net(Uri.parse(u)) || contentResolver.persistedUriPermissions.any { it.uri.toString() == u }) open(Uri.parse(u))
         }
         refresh()
     }
@@ -199,6 +205,25 @@ class MainActivity : Activity() {
         open(u)
     }
 
+    override fun onNewIntent(i: Intent) {
+        super.onNewIntent(i)
+        if (i.action == Intent.ACTION_VIEW && i.data != null) sent(i)
+    }
+
+    /** Видео прислали из Kino или через «Открыть с помощью». watch — сразу показать в 3D, без настройки. */
+    private fun sent(i: Intent) {
+        val u = i.data!!
+        runCatching { contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        if (Source.net(u)) Source.remember(this, u, i.getStringExtra("name").orEmpty(), i.getStringExtra("referer").orEmpty(), i.getStringExtra("ua").orEmpty())
+        if (Status.running) { toast("Идёт конвертация. Когда закончится, откройте видео ещё раз"); return }
+        Status.result = null
+        Status.note = ""
+        watchNow = i.getBooleanExtra("watch", false)
+        open(u)
+    }
+
+    private var watchNow = false
+
     private fun open(u: Uri) {
         uri = u
         info = null; before = null; after = null; found = null
@@ -223,6 +248,7 @@ class MainActivity : Activity() {
             if (!canFull) full = false
             v<SeekBar>(R.id.position).progress = 300
             refresh()
+            if (watchNow) { watchNow = false; v<View>(R.id.watch).performClick() }
             render()
         }
     }
@@ -453,6 +479,7 @@ class MainActivity : Activity() {
         show(R.id.queueBox, queue.isNotEmpty())
         v<TextView>(R.id.queueText).text = queue.withIndex().joinToString("\n") { (n, j) -> "${n + 1}. ${j.name}" }
         show(R.id.runQueue, Job.load(this, false) == null)
+        v<Button>(R.id.chargeOnly).text = "Работать только на зарядке: " + if (Care.chargeOnly(this)) "да" else "нет"
         recent()
         head()
         v<TextView>(R.id.positionLabel).text = "Кадр · " + clock(position() / 1_000_000)

@@ -14,7 +14,7 @@ object SubsFile {
     fun tracks(c: Context, uri: Uri): List<Pair<Int, String>> {
         val ex = MediaExtractor()
         return try {
-            ex.setDataSource(c, uri, null)
+            ex.source(c, uri)
             (0 until ex.trackCount).filter { ex.getTrackFormat(it).mime in TEXT }.mapIndexed { n, i ->
                 val lang = runCatching { ex.getTrackFormat(i).getString(MediaFormat.KEY_LANGUAGE) }.getOrNull()
                 i to "Из видео: дорожка ${n + 1}" + (if (lang.isNullOrEmpty() || lang == "und") "" else " ($lang)")
@@ -25,7 +25,7 @@ object SubsFile {
     fun read(c: Context, uri: Uri, track: Int): Subs {
         val ex = MediaExtractor()
         try {
-            ex.setDataSource(c, uri, null)
+            ex.source(c, uri)
             val mime = ex.getTrackFormat(track).mime
             ex.selectTrack(track)
             val b = ByteBuffer.allocate(1 shl 16)
