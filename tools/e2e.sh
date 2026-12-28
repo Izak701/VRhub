@@ -69,8 +69,8 @@ adb shell "run-as $PKG rm -rf files/job"
 echo "== видео из Kino"
 adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity -a android.intent.action.VIEW -d content://media/external/video/media/$A -t video/mp4 --ez watch true >/dev/null; shot 25_from_kino 14
 ok $([ "$(top)" = "$PKG/.PlayerActivity" ] && echo 1 || echo 0) "«Смотреть в VR» открыло просмотр ($(top))"
-(cd /tmp && python3 -m http.server 8123 >/dev/null 2>&1 &) ; sleep 2; adb shell am force-stop $PKG
-adb shell am start -W -n $PKG/.MainActivity -a android.intent.action.VIEW -d http://10.0.2.2:8123/plain.mp4 -t video/mp4 --ez watch true --es name "Из сети" --es ua Kino >/dev/null; shot 26_from_net 20
+nohup python3 tools/range-server.py /tmp/plain.mp4 >/dev/null 2>&1 & sleep 2; adb shell am force-stop $PKG
+adb shell am start -W -n $PKG/.MainActivity -a android.intent.action.VIEW -d http://10.0.2.2:8123/plain.mp4 -t video/mp4 --ez watch true --es name net --es ua Kino >/dev/null; shot 26_from_net 20
 ok $([ "$(top)" = "$PKG/.PlayerActivity" ] && echo 1 || echo 0) "видео по ссылке открыло просмотр ($(top))"
 
 echo "== перегрев и зарядка"

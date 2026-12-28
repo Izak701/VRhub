@@ -34,7 +34,7 @@ class VideoInfo(
             try {
                 ex.source(c, uri)
                 val t = ex.find("video/")
-                require(t >= 0) { "В файле нет видео" }
+                require(t >= 0) { if (Source.net(uri)) "Сайт не даёт открыть это видео напрямую. Скачайте его в Kino и откройте файл" else "В файле нет видео" }
                 val f = ex.getTrackFormat(t)
                 val rot = (f.int(MediaFormat.KEY_ROTATION) + 360) % 360
                 var w = f.int(MediaFormat.KEY_WIDTH).toFloat()
