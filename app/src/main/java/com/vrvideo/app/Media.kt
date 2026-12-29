@@ -26,14 +26,15 @@ class VideoInfo(
         fun read(c: Context, uri: Uri): VideoInfo {
             var name = uri.lastPathSegment ?: "video"
             var size = 0L
-            c.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use {
+            if (!Source.net(uri)) c.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use {
                 if (it.moveToFirst()) { name = it.getString(0) ?: name; size = if (it.isNull(1)) 0 else it.getLong(1) }
             }
+            Source.name(c, uri)?.let { name = it }
             val ex = MediaExtractor()
             try {
-                ex.setDataSource(c, uri, null)
+                ex.source(c, uri)
                 val t = ex.find("video/")
-                require(t >= 0) { "В файле нет видео" }
+                require(t >= 0) { if (Source.net(uri)) "Сайт не даёт открыть это видео напрямую. Скачайте его в Kino и откройте файл" else "В файле нет видео" }
                 val f = ex.getTrackFormat(t)
                 val rot = (f.int(MediaFormat.KEY_ROTATION) + 360) % 360
                 var w = f.int(MediaFormat.KEY_WIDTH).toFloat()
@@ -76,7 +77,7 @@ class VideoInfo(
         fun <T> retriever(c: Context, uri: Uri, f: (MediaMetadataRetriever) -> T): T? {
             val r = MediaMetadataRetriever()
             return try {
-                r.setDataSource(c, uri)
+                r.source(c, uri)
                 f(r)
             } catch (_: Exception) { null } finally { runCatching { r.release() } }
         }

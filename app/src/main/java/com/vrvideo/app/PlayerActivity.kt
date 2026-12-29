@@ -387,7 +387,7 @@ class PlayerActivity : Activity(), SensorEventListener, Choreographer.FrameCallb
         val m = MediaPlayer()
         player = m
         try {
-            m.setDataSource(this, intent.data!!)
+            m.source(this, intent.data!!)
             m.setSurface(s)
             m.setAudioAttributes(sound)
             m.setOnPreparedListener {

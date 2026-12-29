@@ -101,8 +101,9 @@ class ConvertService : Service() {
                 job.j.put("active", true)
                 job.save()
                 val eta = Eta()
+                val care = Care(this, { stopping }) { w -> main.post { update(w, job.percent, "", "") } }
                 var shown = 0L
-                out = Converter(this, job, { stopping }) { phase, done, fps ->
+                out = Converter(this, job, { care.gate(); stopping }) { phase, done, fps ->
                     val now = SystemClock.elapsedRealtime()
                     if (now - shown > 700) {
                         shown = now

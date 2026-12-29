@@ -125,7 +125,7 @@ class Converter(
         var frames: Frames? = null
         var net: DepthNet? = null
         try {
-            ex.setDataSource(c, job.uri, null)
+            ex.source(c, job.uri)
             val t = ex.find("video/")
             val f = ex.getTrackFormat(t)
             ex.selectTrack(t)
@@ -419,7 +419,7 @@ class Converter(
         DataOutputStream(BufferedOutputStream(FileOutputStream(job.audio), 1 shl 16)).use { o ->
             val ex = MediaExtractor()
             try {
-                ex.setDataSource(c, job.uri, null)
+                ex.source(c, job.uri)
                 val t = ex.find("audio/")
                 if (t >= 0) {
                     val f = ex.getTrackFormat(t)

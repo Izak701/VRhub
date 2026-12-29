@@ -23,6 +23,7 @@
         android:icon="@mipmap/ic_launcher"
         android:label="VR Видео"
         android:largeHeap="true"
+        android:usesCleartextTraffic="true"
         android:theme="@style/App">
         <!-- ускорение нейросети на видеочипе (Android 12+) -->
         <uses-native-library android:name="libOpenCL.so" android:required="false" />
@@ -35,6 +36,15 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- «Смотреть в VR» из Kino и «Открыть с помощью» -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+                <data android:mimeType="video/*" />
             </intent-filter>
         </activity>
         <activity

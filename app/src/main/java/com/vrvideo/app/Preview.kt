@@ -34,13 +34,13 @@ class Preview(private val c: Context) {
                 close()
                 val i = VideoInfo.read(c, uri)
                 info = i
-                val m = MediaMetadataRetriever().apply { setDataSource(c, uri) }
+                val m = MediaMetadataRetriever().apply { source(c, uri) }
                 r = m
                 val d = runCatching { VideoInfo.detect(c, uri, m, i) }.getOrNull()
                 main.post { done(i, d, "") }
             } catch (e: Exception) {
                 Log.e("VRVideo", "open", e)
-                val text = e.message?.takeIf { it.any { c -> c in 'а'..'я' } } ?: "Не удалось открыть это видео"
+                val text = e.message?.takeIf { it.any { c -> c in 'а'..'я' } } ?: if (Source.net(uri)) "Сайт не даёт открыть это видео напрямую. Скачайте его в Kino и откройте файл" else "Не удалось открыть это видео"
                 main.post { done(null, null, text) }
             }
         }

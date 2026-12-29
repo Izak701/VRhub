@@ -148,6 +148,7 @@
             android:textColor="@color/text" android:textSize="18sp" android:textStyle="bold" />
         <TextView android:id="@+id/queueText" style="@style/Hint" android:textSize="14sp" />
         <Button android:id="@+id/runQueue" style="@style/BtnMain" android:text="Запустить очередь" />
+        <Button android:id="@+id/chargeOnly" style="@style/Btn" />
         <Button android:id="@+id/clearQueue" style="@style/Btn" android:text="Очистить" />
     </LinearLayout>
 
