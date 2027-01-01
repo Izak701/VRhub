@@ -18,6 +18,7 @@ import android.os.Looper
 import android.provider.MediaStore.Downloads
 import android.util.Log
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 import java.io.OutputStream
 import java.net.HttpURLConnection
@@ -107,7 +108,7 @@ object Update {
                     put(Downloads.IS_PENDING, 1)
                 }) ?: throw IOException("нет доступа к памяти телефона")
                 to = u
-                app.contentResolver.openOutputStream(u)!!.use { o -> download(f, o) { say("Скачиваю · $it%", true) } }
+                app.contentResolver.openOutputStream(u)!!.use { o -> download(app, f, o) { say("Скачиваю · $it%", true) } }
                 app.contentResolver.update(u, ContentValues().apply { put(Downloads.IS_PENDING, 0) }, null, null)
                 main.post { file = u; ask(app, u) }
             } catch (e: Exception) {
@@ -118,26 +119,19 @@ object Update {
         }
     }
 
-    /** Скачать APK и сверить контрольную сумму. */
-    private fun download(f: Found, o: OutputStream, percent: (Long) -> Unit) {
-        val sum = MessageDigest.getInstance("SHA-256")
-        val from = open(f.url)
-        val all = from.contentLengthLong
-        var got = 0L
-        var shown = -1L
-        from.inputStream.use { i ->
+    /** Скачать APK в несколько потоков, сверить контрольную сумму и отдать в [o]. */
+    private fun download(c: Context, f: Found, o: OutputStream, percent: (Long) -> Unit) {
+        val file = File(c.cacheDir, "update.apk")
+        try {
+            var shown = -1L
+            FastDownload.run(f.url, file, "VRVideo") { got, all -> val p = if (all > 0) got * 100 / all else 0; if (p != shown) { shown = p; percent(p) } }
+            val sum = MessageDigest.getInstance("SHA-256")
             val b = ByteArray(1 shl 16)
-            while (true) {
-                val n = i.read(b)
-                if (n < 0) break
-                o.write(b, 0, n)
-                sum.update(b, 0, n)
-                got += n
-                val p = if (all > 0) got * 100 / all else 0
-                if (p != shown) { shown = p; percent(p) }
-            }
-        }
-        if (!sum.digest().joinToString("") { "%02x".format(it) }.equals(f.sha, true)) throw IOException("файл скачался с ошибкой")
+            fun each(go: (Int) -> Unit) = file.inputStream().use { i -> while (true) { val n = i.read(b); if (n < 0) break; go(n) } }
+            each { sum.update(b, 0, it) }
+            if (!sum.digest().joinToString("") { "%02x".format(it) }.equals(f.sha, true)) throw IOException("файл скачался с ошибкой")
+            each { o.write(b, 0, it) }
+        } finally { file.delete() }
     }
 
     // ---------- в фоне, без окон ----------
@@ -167,7 +161,7 @@ object Update {
         })
         try {
             pi.openSession(id).use { s ->
-                s.openWrite("app.apk", 0, -1).use { o -> download(f, o) {}; s.fsync(o) }
+                s.openWrite("app.apk", 0, -1).use { o -> download(c, f, o) {}; s.fsync(o) }
                 if (inUse()) throw IOException("приложение открыли, пока качалось")
                 prefs.edit().putLong("tried", f.code).commit()
                 // ответ никто не слушает: если Android всё-таки хочет спросить, в фоне молчим
